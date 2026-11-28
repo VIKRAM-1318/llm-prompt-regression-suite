@@ -1,0 +1,4 @@
+# requirements.txt — llm-prompt-regression-suite
+# Stdlib-only: no third-party dependencies are required.
+# Python 3.8+ is sufficient (argparse, difflib, json, pathlib are all stdlib).
+# This file is intentionally empty of pinned packages.
