@@ -1,96 +1,116 @@
 # LLM Prompt Regression Suite
 
-**Golden prompt tests for teams shipping LLM features — free.**
+**Offline, deterministic golden prompt regression testing for production LLM workflows.**
 
-You changed a prompt, a system instruction, or a model version. Did anything break? This skill answers that with evidence: run a fixed golden prompt set against the change, compare recorded outputs, and get a pass/fail report with diffs. Offline, deterministic, and script-first — no live LLM calls, no API keys, no network.
+When you update a prompt, system instruction, or model version, silent output drift can break JSON contracts, flip classifiers, or degrade tone. This suite runs a fixed golden prompt set against recorded new outputs, computes deterministic `difflib` similarity and unified diffs, validates report integrity, and gates releases with a clear PASS/FAIL verdict — with zero live LLM calls, API keys, or network access.
 
-## The problem
+## Key Features
 
-LLM outputs drift silently. A model upgrade, a "tiny" prompt tweak, or a new system message can change a classifier's label, break a JSON contract, or flip the tone of a summary — and nothing in a normal test suite catches it, because the output is text, not a boolean. Teams find out from users, not from CI.
+- **Offline & deterministic** — uses Python stdlib `difflib.SequenceMatcher` and unified diffs; no external API calls or runtime dependencies.
+- **Configurable threshold** — reads `meta.threshold` from the golden set JSON or accepts `--threshold` on the CLI (default `0.85`).
+- **Schema & consistency validator** — `scripts/validate_output.py` verifies required keys, finite `[0, 1]` similarity/threshold bounds, and exact pass/fail count consistency.
+- **Triage & failure-mode references** — `references/decision_matrix.md` and `references/failure_modes.md` guide release gating between real regressions, acceptable rewording, and stale baselines.
+- **Automated unit tests** — `pytest` suite (`tests/test_regression_suite.py`) covering end-to-end sample execution, threshold overrides, malformed input rejection, and validator edge cases.
 
-## How it works
+## Architecture
 
-1. **Golden set** — a fixed list of prompts with recorded baseline outputs (`sample_data/sample_input.json`).
-2. **Compare** — `scripts/main_pipeline.py` compares each new output to its baseline: exact match, drift within tolerance (difflib similarity ≥ threshold, default 0.85), or drift/fail. Diffs are shown as unified diffs.
-3. **Validate** — `scripts/validate_output.py` checks the report's schema and that pass/fail counts are consistent.
-4. **Triage** — classify each failure as a real regression, an acceptable rewording, or a bad baseline, using the decision matrix in `references/`.
-5. **Gate** — block the release while `overall` is FAIL.
+```mermaid
+flowchart LR
+    A["Golden Set JSON (cases + meta.threshold)"] --> B["scripts/main_pipeline.py"]
+    B --> C["Exact Match & difflib Similarity"]
+    C --> D["JSON & Markdown Reports + Unified Diffs"]
+    D --> E["scripts/validate_output.py"]
+    E -->|Exit 0| F["Triage via references/decision_matrix.md"]
+    E -->|Exit 1 / 2| G["Block Release Gate"]
+```
 
-## File tree
+## CLI & Report Preview
+
+```text
++------------------------------------------------------------------------+
+| Prompt Regression Report — Overall: FAIL (4/6 passed, 2 failed, t=0.85)|
++------+---------------------------+--------+------------------------+---+
+| Case | Name                      | Status | Match                  |Sim|
++------+---------------------------+--------+------------------------+---+
+| P-01 | support-ticket-classifier | PASS   | exact-match            |1.0|
+| P-02 | faq-answer-concise        | PASS   | drift-within-tolerance |0.89|
+| P-03 | product-summary-tone      | FAIL   | drift                  |0.14|
+| P-04 | extract-order-id          | PASS   | exact-match            |1.0|
+| P-05 | json-format-greeting      | FAIL   | drift                  |0.53|
+| P-06 | refund-policy-yes-no      | PASS   | drift-within-tolerance |0.99|
++------+---------------------------+--------+------------------------+---+
+| Validator: VALIDATION OK: 6 cases, 4 passed, 2 failed, 0 errors        |
++------------------------------------------------------------------------+
+```
+
+## Repository Structure
 
 ```text
 llm-prompt-regression-suite/
-├── SKILL.md
-├── README.md
-├── CHANGELOG.md
-├── LICENSE
-├── requirements.txt
+├── SKILL.md                    # Workflow definition & gating rules
+├── README.md                   # Documentation, architecture, and usage
+├── CHANGELOG.md                # Release history
+├── LICENSE                     # MIT License
+├── requirements.txt            # Stdlib-only note (Python 3.8+)
+├── .gitignore                  # Python, test cache, and env ignores
 ├── scripts/
-│   ├── main_pipeline.py
-│   └── validate_output.py
+│   ├── main_pipeline.py        # Offline regression runner & Markdown/JSON exporter
+│   └── validate_output.py      # Report schema & count-consistency validator
+├── tests/
+│   └── test_regression_suite.py # Pytest unit tests
 ├── references/
-│   ├── decision_matrix.md
-│   └── failure_modes.md
+│   ├── decision_matrix.md      # Triage matrix for regressions vs. baseline updates
+│   └── failure_modes.md        # Common drift patterns and mitigations
 ├── templates/
-│   └── output_template.md
-├── sample_data/
-│   ├── sample_input.json
-│   └── expected_output.md
-├── listing-sheet.md
-├── linkedin-post-draft.md
-└── github-showcase/
-    └── README.md
+│   └── output_template.md      # Report template
+└── sample_data/
+    ├── sample_input.json       # Fictional 6-case golden prompt set
+    └── expected_output.md      # Reference dry-run output
 ```
 
-## Quick start
+## Setup
+
+Python 3.8+ is required. The pipeline and validator use only the Python standard library.
 
 ```bash
-# 1. Run the comparison on the bundled fictional sample (offline, no LLM calls)
-python3 scripts/main_pipeline.py --input sample_data/sample_input.json \
-  --json-out /tmp/regression-report.json --md-out /tmp/regression-report.md
-
-# 2. Validate the report
-python3 scripts/validate_output.py --report /tmp/regression-report.json
-
-# 3. Replace the sample with your own golden set and repeat.
-#    Keep the same JSON shape: cases with id, name, prompt,
-#    baseline_output, new_output — plus meta.threshold.
+git clone https://github.com/VIKRAM-1318/llm-prompt-regression-suite.git
+cd llm-prompt-regression-suite
 ```
 
-Requirements: Python 3.8+ only. No third-party dependencies (stdlib only).
+To run the unit test suite, install `pytest`:
 
-## Verified sample output
-
-Dry run on the bundled fictional 6-prompt sample (threshold 0.85):
-
-```text
-Overall: FAIL — 4/6 passed, 2 failed (threshold 0.85)
-
-| Case | Name | Status | Match | Similarity |
-|------|------|--------|-------|------------|
-| P-01 | support-ticket-classifier | PASS | exact-match | 1.0000 |
-| P-02 | faq-answer-concise | PASS | drift-within-tolerance | 0.8901 |
-| P-03 | product-summary-tone | FAIL | drift | 0.1421 |
-| P-04 | extract-order-id | PASS | exact-match | 1.0000 |
-| P-05 | json-format-greeting | FAIL | drift | 0.5333 |
-| P-06 | refund-policy-yes-no | PASS | drift-within-tolerance | 0.9897 |
+```bash
+python -m pip install pytest
 ```
 
-Validator: `VALIDATION OK: 6 cases, 4 passed, 2 failed, 0 errors`
+## Usage
 
-The two failures are instructive, not noise: P-03 lost the product's key fact and friendly tone, and P-05 broke the JSON-only contract by replying in plain text. That is exactly what this suite is for.
+```bash
+# 1. Run comparison on the bundled sample golden set
+python scripts/main_pipeline.py --input sample_data/sample_input.json --json-out out/regression-report.json --md-out out/regression-report.md
 
-See `sample_data/expected_output.md` for the full real dry-run output, including diffs.
+# 2. Validate the generated JSON report
+python scripts/validate_output.py --report out/regression-report.json
+```
 
-## Limits & disclaimers
+Exit codes for `main_pipeline.py`:
+- `0`: all cases passed (`overall == "PASS"`)
+- `1`: one or more cases failed (`overall == "FAIL"`)
+- `2`: invalid CLI arguments, missing file, or malformed input JSON
 
-- Compares **recorded outputs**; it does not call a live model, grade factual truth, judge creative quality, or evaluate safety.
-- Similarity is a text-overlap measure (difflib), not a semantic judge. A paraphrase can score low and a wrong answer can score high — triage every failure (Stage 4).
-- Sample data is fictional and labelled as such; replace it with your own golden set before using this on real work.
-- No customer results are claimed for this skill.
+## Testing
 
-## Author
+```bash
+python -m py_compile scripts/main_pipeline.py scripts/validate_output.py tests/test_regression_suite.py
+python -m pytest -v
+```
 
-Vikram R — GitHub: [VIKRAM-1318](https://github.com/VIKRAM-1318) · Agensi: [agensi-io-creators-vikram-r](https://www.agensi.io/creators/agensi-io-creators-vikram-r) · LinkedIn: [vikram1318](https://www.linkedin.com/in/vikram1318)
+## Limits & Disclaimers
 
-Free skill (MIT). Install via Agensi: `mcp.agensi.io/mcp/auth`
+- Compares **recorded outputs**; it does not call a live model, grade factual truth, or evaluate safety.
+- Similarity is lexical (`difflib`), not semantic. Always triage failed cases using `references/decision_matrix.md`.
+- `sample_data/sample_input.json` contains fictional demonstration data only.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
